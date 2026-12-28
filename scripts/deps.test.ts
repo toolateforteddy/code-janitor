@@ -78,6 +78,19 @@ describe('deps module test suite', () => {
             assert.equal(fs.readFileSync(path.join(worktree, 'local.properties'), 'utf-8'), 'tracked');
             assert.equal(fs.existsSync(path.join(worktree, 'android')), false);
         });
+
+        it('does not scan dependency, build or janitor worktree folders', () => {
+            const worktree = path.join(root, '.janitor-worktree-x-1');
+            const dirs = ['node_modules/dep', '.venv', 'build', '.janitor-worktree-old-2', 'apps/mobile/android'];
+            for (const dir of dirs) {
+                writeFile(root, `${dir}/local.properties`, 'sdk.dir=/sdk');
+                fs.mkdirSync(path.join(worktree, dir), { recursive: true });
+            }
+
+            assert.deepEqual(copyLocalConfig(root, worktree), ['apps/mobile/android/local.properties']);
+            assert.equal(fs.existsSync(path.join(worktree, 'node_modules/dep/local.properties')), false);
+            assert.equal(fs.existsSync(path.join(worktree, 'build/local.properties')), false);
+        });
     });
 
     describe('findUnsatisfiedNodeProjects()', () => {
