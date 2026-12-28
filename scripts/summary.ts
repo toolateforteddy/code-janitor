@@ -68,6 +68,21 @@ export function recordFixResult(result: FixResult): void {
     current.results.push(result);
 }
 
+/**
+ * Why the sweep delivered nothing, when it attempted fixes and every one of them failed,
+ * or null. One fix failing its checks is ordinary; all of them failing usually means the
+ * checks cannot pass on this runner at all, which a green run would hide. A fix that
+ * turned out to need no change counts neither way, and the architecture-docs refresh is
+ * left out because its PR says nothing about whether code fixes can land.
+ */
+export function describeFailedSweep(s: RunSummary): string | null {
+    const fixes = s.results.filter(r => r.modeType !== 'architecture-docs');
+    const failed = fixes.filter(r => r.outcome === 'verification-failed' || r.outcome === 'error');
+    if (failed.length === 0 || fixes.some(r => r.outcome === 'pr-created')) return null;
+    const reasons = failed.map(r => `'${r.slug}' (${r.detail ?? r.outcome})`).join(', ');
+    return `No PR was opened: all ${failed.length} attempted fix(es) failed: ${reasons}.`;
+}
+
 export function recordClaudeCodeUsage(usage: ClaudeCodeUsage): void {
     current.claudeCodeUsage = addClaudeCodeUsage(current.claudeCodeUsage ?? emptyClaudeCodeUsage(), usage);
 }

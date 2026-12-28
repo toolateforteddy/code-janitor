@@ -11,6 +11,14 @@ import { runCmd } from './git.js';
  */
 export const LINKABLE_DEP_DIRS = ['node_modules', '.venv', 'venv'];
 
+/**
+ * Machine-specific settings files a build reads from beside its project, gitignored for
+ * the same reason and so missing from a worktree too. Gradle's `local.properties` is where
+ * a workflow records the Android SDK's location; without it every Android fix fails at
+ * "SDK location not found", whatever it changed.
+ */
+export const LOCAL_CONFIG_FILES = ['local.properties'];
+
 const IGNORED_SCAN_DIRS = new Set(['.git', 'dist', 'build', 'target', 'vendor', 'generated', '.gradle', '.idea', '.next', 'coverage']);
 const MAX_SCAN_DEPTH = 3;
 
@@ -161,6 +169,42 @@ export function linkDependencies(rootDir: string, worktreePath: string): string[
 }
 
 /**
+ * Copies local settings files (LOCAL_CONFIG_FILES) from the primary workspace to the same
+ * place in a worktree. Copied rather than linked, so nothing a fix runs can write back to
+ * the original. A file the worktree already has, because the repository tracks it, is kept.
+ */
+export function copyLocalConfig(rootDir: string, worktreePath: string): string[] {
+    const copied: string[] = [];
+
+    const copyFrom = (relDir: string) => {
+        for (const name of LOCAL_CONFIG_FILES) {
+            const source = path.join(rootDir, relDir, name);
+            const destination = path.join(worktreePath, relDir, name);
+            if (!pathExists(source) || pathExists(destination)) continue;
+            if (!fs.existsSync(path.dirname(destination))) continue;
+            try {
+                fs.copyFileSync(source, destination);
+                copied.push(relDir ? `${relDir}/${name}` : name);
+            } catch (err) {
+                console.warn(`⚠️ Could not copy '${path.join(relDir, name)}' into worktree:`, err instanceof Error ? err.message : String(err));
+            }
+        }
+    };
+
+    copyFrom('');
+    scan(rootDir, relPath => {
+        if (LINKABLE_DEP_DIRS.includes(path.basename(relPath))) return true;
+        copyFrom(relPath);
+        return false;
+    });
+
+    if (copied.length > 0) {
+        console.log(`🔧 Copied local settings into worktree: ${copied.join(', ')}`);
+    }
+    return copied;
+}
+
+/**
  * Installs dependencies for Node projects that still have none, using INSTALL_CMD
  * when configured and an auto-detected lockfile command otherwise. Returns the
  * commands that ran successfully.
@@ -209,10 +253,12 @@ export function installMissingDependencies(dir: string): string[] {
 }
 
 /**
- * Makes a freshly created worktree runnable: reuse the primary workspace's
- * installed dependencies where possible, install what is still missing otherwise.
+ * Makes a freshly created worktree runnable: bring over local settings files, reuse the
+ * primary workspace's installed dependencies where possible, and install what is still
+ * missing otherwise.
  */
 export function prepareWorktreeDependencies(rootDir: string, worktreePath: string): void {
+    copyLocalConfig(rootDir, worktreePath);
     linkDependencies(rootDir, worktreePath);
     installMissingDependencies(worktreePath);
 }

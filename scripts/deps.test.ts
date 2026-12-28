@@ -10,6 +10,7 @@ import {
     linkDependencies,
     hasUnsatisfiedPythonProject,
     installMissingDependencies,
+    copyLocalConfig,
 } from './deps.js';
 
 function makeTempDir(): string {
@@ -53,6 +54,29 @@ describe('deps module test suite', () => {
             writeFile(root, '.janitor-worktree-foo-1/node_modules/dep/index.js', 'x');
 
             assert.deepEqual(findDependencyDirs(root), []);
+        });
+    });
+
+    describe('copyLocalConfig()', () => {
+        it('copies local.properties to the same place, at the root and in a subproject', () => {
+            const worktree = path.join(root, '.janitor-worktree-x-1');
+            writeFile(root, 'local.properties', 'sdk.dir=/root-sdk');
+            writeFile(root, 'android/local.properties', 'sdk.dir=/android-sdk');
+            fs.mkdirSync(path.join(worktree, 'android'), { recursive: true });
+
+            assert.deepEqual(copyLocalConfig(root, worktree), ['local.properties', 'android/local.properties']);
+            assert.equal(fs.readFileSync(path.join(worktree, 'android/local.properties'), 'utf-8'), 'sdk.dir=/android-sdk');
+        });
+
+        it('keeps a file the worktree already has and skips folders it lacks', () => {
+            const worktree = path.join(root, '.janitor-worktree-x-1');
+            writeFile(root, 'local.properties', 'mine');
+            writeFile(root, 'android/local.properties', 'mine');
+            writeFile(worktree, 'local.properties', 'tracked');
+
+            assert.deepEqual(copyLocalConfig(root, worktree), []);
+            assert.equal(fs.readFileSync(path.join(worktree, 'local.properties'), 'utf-8'), 'tracked');
+            assert.equal(fs.existsSync(path.join(worktree, 'android')), false);
         });
     });
 

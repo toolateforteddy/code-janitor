@@ -11,6 +11,8 @@ import {
     recordNote,
     renderSummary,
     writeJobSummary,
+    describeFailedSweep,
+    FixOutcome,
     formatDuration,
     escapeCell,
 } from './summary.js';
@@ -20,6 +22,35 @@ describe('summary module test suite', () => {
 
     beforeEach(() => {
         setSummary(createRunSummary('google', 'gemini-3.8-flash', 'auto', 0));
+    });
+
+    describe('describeFailedSweep()', () => {
+        const record = (outcome: FixOutcome, modeType: 'refactor' | 'architecture-docs' = 'refactor') =>
+            recordFixResult({ slug: `fix-${outcome}`, title: 't', modeType, outcome, detail: 'Failed at lint' });
+
+        it('names every fix and its failed step when none became a PR', () => {
+            record('verification-failed');
+            record('error');
+            record('no-changes');
+            const reason = describeFailedSweep(getSummary());
+            assert.match(reason ?? '', /all 2 attempted/);
+            assert.match(reason ?? '', /'fix-verification-failed' \(Failed at lint\)/);
+        });
+
+        it('is null when a PR was opened, nothing was attempted, or no fix needed a change', () => {
+            assert.equal(describeFailedSweep(getSummary()), null);
+            record('no-changes');
+            assert.equal(describeFailedSweep(getSummary()), null);
+            record('verification-failed');
+            record('pr-created');
+            assert.equal(describeFailedSweep(getSummary()), null);
+        });
+
+        it('is not hidden by an architecture-docs PR', () => {
+            record('verification-failed');
+            record('pr-created', 'architecture-docs');
+            assert.ok(describeFailedSweep(getSummary()));
+        });
     });
 
     describe('formatDuration()', () => {
