@@ -30,7 +30,7 @@ const FAKE_GH = `#!/usr/bin/env bash
 case "$1 $2" in
     "repo view") echo main ;;
     "pr list") echo '[]' ;;
-    "pr create") echo https://github.com/acme/app/pull/1 ;;
+    "pr create") [ -n "$GH_FAIL_CREATE" ] && exit 1; echo https://github.com/acme/app/pull/1 ;;
     *) exit 1 ;;
 esac
 `;
@@ -45,7 +45,7 @@ describe('a full sweep', { skip: process.platform === 'win32' ? 'the stand-in CL
     const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf-8', stdio: 'pipe' }).trim();
     const pushedBranches = () => git('ls-remote', '--heads', 'origin', 'janitor/*').split('\n').filter(Boolean).map(l => l.split('\t')[1]);
 
-    function runSweep(lintCommand: string) {
+    function runSweep(lintCommand: string, extraEnv: Record<string, string> = {}) {
         return spawnSync(process.execPath, ['--import', 'tsx', 'code-janitor.ts', repo], {
             cwd: SCRIPTS_DIR,
             encoding: 'utf-8',
@@ -59,6 +59,7 @@ describe('a full sweep', { skip: process.platform === 'win32' ? 'the stand-in CL
                 TEST_CMD: 'true',
                 LLM_MAX_RETRIES: '0',
                 GITHUB_STEP_SUMMARY: summaryFile,
+                ...extraEnv,
             },
         });
     }
@@ -103,6 +104,21 @@ describe('a full sweep', { skip: process.platform === 'win32' ? 'the stand-in CL
         assert.equal(git('show', '--format=%ae', '--name-only', 'FETCH_HEAD'), `${JANITOR_AUTHOR_EMAIL}\n\napp.txt`);
         assert.ok(fs.existsSync(path.join(repo, STATE_FILE)));
         assert.match(fs.readFileSync(summaryFile, 'utf-8'), /PRs opened \| 1 /);
+    });
+
+    it('counts a chore whose PR failed to open against max_prs_per_run', () => {
+        fs.mkdirSync(path.join(repo, '.code-janitor/chores'), { recursive: true });
+        fs.writeFileSync(path.join(repo, '.code-janitor/chores/tidy.toml'), 'instructions = "Add a line."\nfiles = ["app.txt"]\nonce = true\n');
+        git('add', '.code-janitor');
+        git('commit', '-q', '-m', 'add chore');
+        git('push', '-q', 'origin', 'main');
+
+        const run = runSweep('true', { MAX_PRS: '1', GH_FAIL_CREATE: '1' });
+
+        assert.equal(run.status, 1, run.stdout + run.stderr);
+        const branches = pushedBranches();
+        assert.equal(branches.length, 1, run.stdout + run.stderr);
+        assert.match(branches[0], /chore-tidy/);
     });
 
     it('fails the run when main is green but every fix fails its checks', () => {
