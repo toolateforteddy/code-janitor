@@ -226,7 +226,9 @@ async function runSweep() {
     let choreError: unknown = null;
     let choresAttempted = 0;
     try {
-        choresAttempted = await runChores(extractFilePathsFromDiff(recentDiff), existingPRs, defaultBranch, maxPRs);
+        const choreRun = await runChores(extractFilePathsFromDiff(recentDiff), existingPRs, defaultBranch, maxPRs);
+        choresAttempted = choreRun.attempted;
+        choreError = choreRun.error;
     } catch (err) {
         choreError = err;
     }
@@ -292,23 +294,24 @@ async function runSweep() {
 
 /**
  * Does the repository's chores (chores.ts) that apply this sweep, up to `allowance` of
- * them, and returns how many it attempted. A chore an open or rejected janitor PR already
- * covers is skipped. Chores run only on a green main, like the refactor sweep.
+ * them, and returns how many it attempted, with the error if any of their PRs failed to push
+ * or open, so that those still count against the allowance. A chore an open or rejected
+ * janitor PR already covers is skipped. Chores run only on a green main, like the refactor sweep.
  */
-async function runChores(changedFiles: string[], existingPRs: ExistingJanitorPR[], defaultBranch: string, allowance: number): Promise<number> {
+async function runChores(changedFiles: string[], existingPRs: ExistingJanitorPR[], defaultBranch: string, allowance: number): Promise<{ attempted: number; error: unknown }> {
     const summary = getSummary();
     const { chores, errors } = loadChores(process.cwd());
     for (const error of errors) {
         console.warn(`⚠️ ${error}`);
         recordNote(`Chore skipped: ${error}`);
     }
-    if (chores.length === 0) return 0;
+    if (chores.length === 0) return { attempted: 0, error: null };
 
     const planned = planChoreTasks(chores, changedFiles, process.cwd());
     const { tasks, covered } = filterCoveredChoreTasks(planned, existingPRs);
     summary.duplicatesSkipped += covered.length;
     console.log(`🧽 ${chores.length} chore(s) defined; ${planned.length} apply this sweep${covered.length ? `, ${covered.length} already covered by a janitor PR` : ''}.`);
-    if (tasks.length === 0) return 0;
+    if (tasks.length === 0) return { attempted: 0, error: null };
 
     const chosen = tasks.slice(0, allowance);
     if (chosen.length < tasks.length) {
@@ -322,8 +325,13 @@ async function runChores(changedFiles: string[], existingPRs: ExistingJanitorPR[
         else recordNote(`Chore '${task.chore.name}' needed no change for ${task.files.join(', ')}.`);
     }
     summary.proposed += fixes.length;
-    await processFixes(fixes, defaultBranch, 'refactor');
-    return chosen.length;
+    let error: unknown = null;
+    try {
+        await processFixes(fixes, defaultBranch, 'refactor');
+    } catch (err) {
+        error = err;
+    }
+    return { attempted: chosen.length, error };
 }
 
 export function isDirectExecution(): boolean {
