@@ -49,6 +49,7 @@ import {
     setSummary,
     getSummary,
     recordNote,
+    describeFailedSweep,
     writeJobSummary,
 } from './summary.js';
 
@@ -61,6 +62,10 @@ export async function main() {
     setSummary(summary);
     try {
         await runJanitor();
+        // Fails the run so that it shows red. The action saves the cursor only after a
+        // successful run, so the next run reviews this window again.
+        const failedSweep = describeFailedSweep(summary);
+        if (failedSweep) throw new Error(failedSweep);
     } catch (err) {
         recordNote(`Run failed: ${err instanceof Error ? err.message : String(err)}`);
         throw err;

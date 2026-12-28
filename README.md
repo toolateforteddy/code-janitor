@@ -194,14 +194,15 @@ Without these settings, `GITHUB_TOKEN` will be restricted to read-only access an
 
 ---
 
-## 📦 Dependencies in Parallel Worktrees (Node / Python)
+## 📦 Dependencies in Parallel Worktrees (Node / Python / Android)
 
-Each proposed fix is verified inside its own `git worktree`, which is a **clean checkout**: gitignored dependency trees like `node_modules/` and `.venv/` do not come along. Go modules, Cargo, and Gradle keep their caches outside the repository, so only Node- and Python-style projects hit this. Left alone, every proposal would fail verification with `Cannot find module` or `No module named …` no matter how good the fix was.
+Each proposed fix is verified inside its own `git worktree`, which is a **clean checkout**: gitignored dependency trees like `node_modules/` and `.venv/` do not come along. Go modules, Cargo, and Gradle keep their caches outside the repository, so for dependencies only Node- and Python-style projects hit this. Android projects hit it through `local.properties`, which is gitignored too. Left alone, every proposal would fail verification with `Cannot find module`, `No module named …` or `SDK location not found` no matter how good the fix was.
 
 Code Janitor prepares each worktree before running lint/tests:
 
 1. **Reuse first.** Dependency directories found in the primary workspace (`node_modules`, `.venv`, `venv`, including nested ones such as `packages/api/node_modules`) are symlinked into the worktree. Nothing is reinstalled per fix, and an existing directory in the worktree is never overwritten. Linking happens *after* the proposal's changes are staged for inspection, so linked dependencies can never be mistaken for — or committed as — part of a PR.
-2. **Install what is still missing.** If `install_command` is set, it runs in any workspace or worktree that still looks uninstalled. Otherwise, with `auto_install` enabled (the default), the install command for Node projects is derived from the lockfile: `pnpm-lock.yaml` → `pnpm install --frozen-lockfile`, `yarn.lock` → `yarn install --frozen-lockfile`, `package-lock.json` / `npm-shrinkwrap.json` → `npm ci`, otherwise `npm install`.
+2. **Copy local settings.** A gitignored `local.properties`, where an Android workflow records the SDK's location, is copied to the same place in the worktree. One the repository tracks is left alone.
+3. **Install what is still missing.** If `install_command` is set, it runs in any workspace or worktree that still looks uninstalled. Otherwise, with `auto_install` enabled (the default), the install command for Node projects is derived from the lockfile: `pnpm-lock.yaml` → `pnpm install --frozen-lockfile`, `yarn.lock` → `yarn install --frozen-lockfile`, `package-lock.json` / `npm-shrinkwrap.json` → `npm ci`, otherwise `npm install`.
 
 The same step runs once on the primary checkout before the initial health check, so a Node repo whose workflow never installed dependencies is not misdiagnosed as a broken `main`.
 
@@ -291,6 +292,8 @@ Every run writes a markdown report to `$GITHUB_STEP_SUMMARY`, rendered at the to
 | Duration | 1m 32s |
 
 Below the run metadata, each proposal gets a row with its outcome — `✅ PR opened` (linked to the pull request), `❌ Verification failed` (with the step that failed: lint, test, or integrity), `⚠️ No changes produced`, or `💥 Error` — followed by any notes explaining an early exit, such as a failing `main` under `refactor-only` or an empty diff window.
+
+**When a run goes red.** A run that attempted fixes and had every one of them fail ends in failure, with each fix's failed step in the notes, because that usually means the checks cannot pass on the runner at all. One PR opened is enough to keep it green, and a run with nothing to propose is green too. A failed run does not advance the cursor, so the next one reviews the same commits again.
 
 The summary is written in a `finally` block, so runs that stop early or fail outright still report why. It requires no configuration: `$GITHUB_STEP_SUMMARY` is provided by the Actions runner, and outside Actions (local runs) writing it is a no-op.
 
